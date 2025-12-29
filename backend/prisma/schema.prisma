@@ -1,0 +1,217 @@
+// Prisma Schema for VTOP-like University Portal
+// This schema defines all database entities with proper relations
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// User roles enum
+enum UserRole {
+  ADMIN
+  STUDENT
+  FACULTY
+  PARENT
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum RevaluationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+// Main Users table - stores authentication and basic user info
+model User {
+  id           String      @id @default(uuid())
+  username     String      @unique
+  passwordHash String      @map("password_hash")
+  email        String      @unique
+  role         UserRole
+  status       UserStatus  @default(ACTIVE)
+  createdAt    DateTime    @default(now()) @map("created_at")
+  updatedAt    DateTime    @updatedAt @map("updated_at")
+
+  // Relations
+  student      Student?
+  faculty      Faculty?
+  parent       Parent?
+
+  @@map("users")
+}
+
+// Students table - extends User with academic info
+model Student {
+  id                  String   @id @default(uuid())
+  userId              String   @unique @map("user_id")
+  registrationNumber  String   @unique @map("registration_number")
+  program             String
+  semester            Int
+  creditsTaken        Int      @default(0) @map("credits_taken")
+
+  // Relations
+  user                User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  registrations       Registration[]
+  attendance          Attendance[]
+  marks               Mark[]
+  revaluationRequests RevaluationRequest[]
+  parent              Parent?
+
+  @@map("students")
+}
+
+// Faculty table - extends User with faculty info
+model Faculty {
+  id           String   @id @default(uuid())
+  userId       String   @unique @map("user_id")
+  facultyId    String   @unique @map("faculty_id")
+  department   String
+
+  // Relations
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  facultySubjects FacultySubject[]
+  registrations Registration[]
+  content      Content[]
+  marks        Mark[]
+
+  @@map("faculty")
+}
+
+// Parents table - links to students
+model Parent {
+  id         String   @id @default(uuid())
+  userId     String   @unique @map("user_id")
+  studentId  String   @unique @map("student_id")
+
+  // Relations
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  student    Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@map("parents")
+}
+
+// Subjects table - course catalog
+model Subject {
+  code     String   @id @map("subject_code")
+  name     String   @map("subject_name")
+  credits  Int
+  slot     String   // A1, B1, C1, etc.
+
+  // Relations
+  facultySubjects FacultySubject[]
+  registrations   Registration[]
+  attendance      Attendance[]
+  marks           Mark[]
+  revaluationRequests RevaluationRequest[]
+  content         Content[]
+
+  @@map("subjects")
+}
+
+// Faculty-Subject junction table - which faculty teaches which subject
+model FacultySubject {
+  id          String   @id @default(uuid())
+  facultyId   String   @map("faculty_id")
+  subjectCode String   @map("subject_code")
+
+  // Relations
+  faculty     Faculty  @relation(fields: [facultyId], references: [id], onDelete: Cascade)
+  subject     Subject  @relation(fields: [subjectCode], references: [code], onDelete: Cascade)
+
+  @@unique([facultyId, subjectCode])
+  @@map("faculty_subjects")
+}
+
+// Registrations table - student enrollments
+model Registration {
+  id          String   @id @default(uuid())
+  studentId   String   @map("student_id")
+  subjectCode String   @map("subject_code")
+  facultyId   String   @map("faculty_id")
+  slot        String
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  // Relations
+  student     Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  subject     Subject  @relation(fields: [subjectCode], references: [code], onDelete: Cascade)
+  faculty     Faculty  @relation(fields: [facultyId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, subjectCode])
+  @@map("registrations")
+}
+
+// Attendance table - tracks student attendance per subject
+model Attendance {
+  id          String   @id @default(uuid())
+  studentId   String   @map("student_id")
+  subjectCode String   @map("subject_code")
+  percentage  Float    // 0-100
+
+  // Relations
+  student     Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  subject     Subject  @relation(fields: [subjectCode], references: [code], onDelete: Cascade)
+
+  @@unique([studentId, subjectCode])
+  @@map("attendance")
+}
+
+// Marks table - stores student grades per subject
+model Mark {
+  id          String   @id @default(uuid())
+  studentId   String   @map("student_id")
+  subjectCode String   @map("subject_code")
+  marks       Float    // Total marks obtained
+  grade       String   // A+, A, B+, etc.
+  facultyId   String   @map("faculty_id")
+
+  // Relations
+  student     Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  subject     Subject  @relation(fields: [subjectCode], references: [code], onDelete: Cascade)
+  faculty     Faculty  @relation(fields: [facultyId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, subjectCode])
+  @@map("marks")
+}
+
+// Revaluation requests table
+model RevaluationRequest {
+  id          String            @id @default(uuid())
+  studentId   String            @map("student_id")
+  subjectCode String            @map("subject_code")
+  status      RevaluationStatus @default(PENDING)
+  reason      String?
+  createdAt   DateTime          @default(now()) @map("created_at")
+  reviewedAt  DateTime?         @map("reviewed_at")
+
+  // Relations
+  student     Student           @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  subject     Subject           @relation(fields: [subjectCode], references: [code], onDelete: Cascade)
+
+  @@map("revaluation_requests")
+}
+
+// Content table - course materials uploaded by faculty
+model Content {
+  id          String   @id @default(uuid())
+  facultyId   String   @map("faculty_id")
+  subjectCode String   @map("subject_code")
+  fileUrl     String   @map("file_url")
+  description String?
+  fileName    String   @map("file_name")
+  uploadedAt  DateTime @default(now()) @map("uploaded_at")
+
+  // Relations
+  faculty     Faculty  @relation(fields: [facultyId], references: [id], onDelete: Cascade)
+  subject     Subject  @relation(fields: [subjectCode], references: [code], onDelete: Cascade)
+
+  @@map("content")
+}
+
